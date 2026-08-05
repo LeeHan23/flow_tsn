@@ -1,0 +1,15 @@
+[Unit]
+Description=MyHeartRisk Flow inference API (TSN_HMCQU, echo MI risk scoring)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/han/Desktop/projects/TL/mimic
+ExecStart=/home/han/miniforge3/envs/mimic/bin/uvicorn api:app --host 0.0.0.0 --port 8001
+Restart=on-failure
+RestartSec=5
+# Uncomment to serve a different checkpoint:
+# Environment=FLOW_CHECKPOINT=/home/han/Desktop/projects/TL/mimic/check_point/seeded42_flow_model_best.pth.tar
+
+[Install]
+WantedBy=default.target

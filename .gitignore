@@ -13,9 +13,21 @@ check_point/
 final/
 
 # Generated plots
-real_roc_curve.png
+real_roc_curve*.png
 slide*.png
 confusion_matrix/
+
+# Prediction result artifacts (per-run outputs)
+predictions_test_*.csv
+
+# Seeded campaign folders and archived checkpoints (large, generated)
+RGB/
+FUSION/
+archive_pre_leakfix/
+check_point_archive_epoch_snapshots/
+
+# Third-party model zoo (optional, clone separately per README)
+tf_model_zoo/
 
 # Training logs
 *.log
@@ -28,6 +40,7 @@ train_*.log
 mimic_list.txt
 mimic_train_list.txt
 mimic_val_list.txt
+mimic_test_list.txt
 
 # Python
 __pycache__/

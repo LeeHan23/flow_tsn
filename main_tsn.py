@@ -2,6 +2,7 @@ import argparse
 import os
 import time
 import shutil
+import random
 import torch
 import torchvision
 import torch.nn.parallel
@@ -50,6 +51,12 @@ def main():
     global args, best_prec1
     args = parser.parse_args()
 
+    print("=> using random seed {}".format(args.seed))
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    torch.cuda.manual_seed_all(args.seed)
+
     if args.dataset == 'mimic':
         num_class = 1
     elif args.dataset == 'hmdb51':
@@ -74,16 +81,19 @@ def main():
     train_augmentation = model.get_augmentation()
     model = torch.nn.DataParallel(model, device_ids=args.gpus).cuda()
 
+    best_val_loss = float('inf')
+    checkpoint = None
     if args.resume:
         if os.path.isfile(args.resume):
             print(("=> loading checkpoint '{}'".format(args.resume)))
             checkpoint = torch.load(args.resume)
             args.start_epoch = checkpoint['epoch']
             best_prec1 = checkpoint['best_prec1']
+            best_val_loss = checkpoint.get('best_val_loss', float('inf'))
             model.load_state_dict(checkpoint['state_dict'])
 
             print(("=> loaded checkpoint '{}' (epoch {})"
-                  .format(args.evaluate, checkpoint['epoch'])))
+                  .format(args.resume, checkpoint['epoch'])))
         else:
             print(("=> no checkpoint found at '{}'".format(args.resume)))
 
@@ -181,6 +191,24 @@ def main():
         batch_size=args.batch_size, shuffle=False,
         num_workers=args.workers, pin_memory=True)
 
+    test_loader = None
+    if args.test_list:
+        test_loader = torch.utils.data.DataLoader(
+            TSNDataSet(data_path, args.test_list, num_segments=args.num_segments,
+                       new_length=data_length,
+                       modality=args.modality,
+                       image_tmpl="img_{:05d}.jpg" if args.modality in ["RGB", "RGBDiff"] else args.flow_prefix+"{}_{:05d}.jpg",
+                       random_shift=False,
+                       transform=torchvision.transforms.Compose([
+                           GroupScale(int(crop_size)),
+                           GroupCenterCrop(crop_size),
+                           Stack(roll=args.arch == 'BNInception'),
+                           ToTorchFormatTensor(div=args.arch != 'BNInception'),
+                           normalize,
+                       ])),
+            batch_size=args.batch_size, shuffle=False,
+            num_workers=args.workers, pin_memory=True)
+
     # define loss function (criterion) and optimizer
     if args.loss_type == 'nll':
         # For BCEWithLogitsLoss (Binary Classification), we only need ONE weight:
@@ -195,32 +223,94 @@ def main():
     else:
         raise ValueError("Unknown loss type")
 
-    print("--- Using Adam optimizer ---")
-    optimizer = torch.optim.Adam(model.parameters(),
-                                 args.lr,
-                                 weight_decay=args.weight_decay)
+    # Differential LR: the pretrained backbone gets a much lower LR than the
+    # freshly-initialized head, so fine-tuning doesn't destroy pretrained features.
+    head_module = model.module.new_fc if model.module.new_fc is not None \
+        else getattr(model.module.base_model, model.module.base_model.last_layer_name)
+    head_param_ids = {id(p) for p in head_module.parameters()}
+    backbone_params = [p for p in model.parameters() if id(p) not in head_param_ids]
+    head_params = [p for p in head_module.parameters()]
+
+    if args.freeze_backbone:
+        for p in backbone_params:
+            p.requires_grad = False
+        print(f"--- Backbone frozen (--freeze-backbone); training head only (lr: {args.lr:.2e}) ---")
+        optimizer = torch.optim.Adam([
+            {'params': head_params, 'lr': args.lr},
+        ], weight_decay=args.weight_decay)
+    else:
+        backbone_lr = args.lr * 0.1
+        print(f"--- Using Adam optimizer (backbone lr: {backbone_lr:.2e}, head lr: {args.lr:.2e}) ---")
+        optimizer = torch.optim.Adam([
+            {'params': backbone_params, 'lr': backbone_lr},
+            {'params': head_params, 'lr': args.lr},
+        ], weight_decay=args.weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-6)
 
+    if checkpoint is not None and 'optimizer' in checkpoint:
+        optimizer.load_state_dict(checkpoint['optimizer'])
+    for _ in range(args.start_epoch):
+        scheduler.step()
+
     if args.evaluate:
-        validate(val_loader, model, criterion, 0)
+        if test_loader is not None:
+            # Select the decision threshold on Validation, then apply it
+            # unchanged to Test -- tuning Youden's J on the test set's own
+            # scores (the old behavior) leaks test-set information into the
+            # reported "optimal threshold" accuracy/sensitivity/specificity.
+            _, _, val_threshold, _ = validate(val_loader, model, criterion, 0)
+            validate(test_loader, model, criterion, 0, split_name='Test',
+                     fixed_threshold=val_threshold)
+        else:
+            validate(val_loader, model, criterion, 0)
         return
 
+    epochs_no_improve = 0
     for epoch in range(args.start_epoch, args.epochs):
         train(train_loader, model, criterion, optimizer, epoch)
         scheduler.step()
 
         if (epoch + 1) % args.eval_freq == 0 or epoch == args.epochs - 1:
-            prec1 = validate(val_loader, model, criterion, (epoch + 1) * len(train_loader))
+            prec1, auc, _, val_loss = validate(val_loader, model, criterion, (epoch + 1) * len(train_loader))
 
-            # remember best prec@1 and save checkpoint
-            is_best = prec1 > best_prec1
-            best_prec1 = max(prec1, best_prec1)
+            # RGB overfits on val loss well before val AUC stops ticking up
+            # (loss keeps climbing on overconfident wrong answers while AUC,
+            # being rank-only, stays flat) -- so RGB selects/stops on val loss.
+            # Flow doesn't show that pattern, so it keeps the original
+            # AUC-based criterion.
+            if args.modality == 'RGB':
+                is_best = val_loss < best_val_loss
+                if is_best:
+                    best_val_loss = val_loss
+                    epochs_no_improve = 0
+                else:
+                    epochs_no_improve += args.eval_freq
+            else:
+                is_best = auc > best_prec1
+                if is_best:
+                    best_prec1 = auc
+                    epochs_no_improve = 0
+                else:
+                    epochs_no_improve += args.eval_freq
+
             save_checkpoint({
                 'epoch': epoch + 1,
                 'arch': args.arch,
                 'state_dict': model.state_dict(),
                 'best_prec1': best_prec1,
+                'best_val_loss': best_val_loss,
+                'optimizer': optimizer.state_dict(),
             }, is_best)
+
+            if args.early_stop_patience > 0 and epochs_no_improve >= args.early_stop_patience:
+                if args.modality == 'RGB':
+                    print(f"Early stopping: val loss hasn't improved in {epochs_no_improve} "
+                          f"epochs (patience {args.early_stop_patience}). Best val loss: "
+                          f"{best_val_loss:.5f} (AUC at last eval: {auc:.4f})")
+                else:
+                    print(f"Early stopping: val AUC hasn't improved in {epochs_no_improve} "
+                          f"epochs (patience {args.early_stop_patience}). Best AUC: {best_prec1:.4f}")
+                break
 
 def train(train_loader, model, criterion, optimizer, epoch):
     batch_time = AverageMeter()
@@ -239,7 +329,7 @@ def train(train_loader, model, criterion, optimizer, epoch):
     
     # --- ADDED: Gradient Accumulation - Zero out gradients before the loop starts ---
     optimizer.zero_grad()
-    accumulation_steps = 8 # Batch Size 2 * 8 Steps = Effective Batch Size of 16
+    accumulation_steps = 16 // args.batch_size # keeps effective batch size at 16 regardless of --batch-size
 
     end = time.time()
     correct = 0
@@ -271,7 +361,7 @@ def train(train_loader, model, criterion, optimizer, epoch):
         loss = criterion(output, target_var.view(-1, 1).float()) 
         
         # --- FIX: Threshold for binary classification instead of argmax ---
-        predicted = (output.data > 0.5).float()
+        predicted = (torch.sigmoid(output.data) > 0.5).float()
         all_example += len(target)
 
         # measure accuracy and record loss (Log the unscaled loss so logs look normal)
@@ -309,7 +399,7 @@ def train(train_loader, model, criterion, optimizer, epoch):
                    epoch, i, len(train_loader), batch_time=batch_time,
                    data_time=data_time, loss=losses, top1=top1, top5=top5, lr=optimizer.param_groups[-1]['lr'])))
 
-def validate(val_loader, model, criterion, iter, logger=None):
+def validate(val_loader, model, criterion, iter, logger=None, split_name='Validation', fixed_threshold=None):
     batch_time = AverageMeter()
     losses = AverageMeter()
     top1 = AverageMeter()
@@ -337,7 +427,7 @@ def validate(val_loader, model, criterion, iter, logger=None):
         loss = criterion(output.float(), target_var.view(-1, 1).float())
 
         # --- FIX: Threshold for binary classification ---
-        predicted = (output.data.cpu() > 0.5).float().reshape(-1).detach().numpy()
+        predicted = (torch.sigmoid(output.data.cpu()) > 0.5).float().reshape(-1).detach().numpy()
 
         scores = torch.sigmoid(output).data.cpu().numpy().flatten()
         
@@ -372,15 +462,28 @@ def validate(val_loader, model, criterion, iter, logger=None):
                    i, len(val_loader), batch_time=batch_time, loss=losses,
                    top1=top1, top5=top5)))
 
-    print(('Testing Results: Prec@1 {top1.avg:.3f} Prec@5 {top5.avg:.3f} Loss {loss.avg:.5f}'
-          .format(top1=top1, top5=top5, loss=losses)))
+    print(('{split_name} Results: Prec@1 {top1.avg:.3f} Prec@5 {top5.avg:.3f} Loss {loss.avg:.5f}'
+          .format(split_name=split_name, top1=top1, top5=top5, loss=losses)))
+
+    # Clean per-video raw-score dump for offline analysis (bootstrap CI,
+    # calibration, AUPRC, Grad-CAM example selection) — the loader uses
+    # shuffle=False so this order matches the list file's line order exactly.
+    if split_name == 'Test' and getattr(args, 'test_list', ''):
+        with open(args.test_list) as f:
+            video_paths = [line.split()[0] for line in f if line.strip()]
+        dump_path = 'predictions_{}_{}.csv'.format(split_name.lower(), args.snapshot_pref)
+        with open(dump_path, 'w') as f:
+            f.write('video_path,label,score\n')
+            for path, label, score in zip(video_paths, all_target, all_scores):
+                f.write('{},{},{}\n'.format(path, int(label), float(score)))
+        print('Saved {} raw predictions to {}'.format(len(video_paths), dump_path))
 
     #1. Create Confusion Matrix
     cm_default = confusion_matrix(all_target, all_pred)
     tn_d, fp_d, fn_d, tp_d =cm_default.ravel()
 
     acc_default = (tp_d + tn_d) / (tp_d + tn_d + fp_d + fn_d)
-    sens_default = tp_d / (tp_d + fp_d) if (tp_d + fp_d) > 0 else 0.0
+    sens_default = tp_d / (tp_d + fn_d) if (tp_d + fn_d) > 0 else 0.0
     spec_default = tn_d / (tn_d + fp_d) if (tn_d + fp_d) > 0 else 0.0
     f1_default = metrics.f1_score(all_target, all_pred)
 
@@ -391,39 +494,59 @@ def validate(val_loader, model, criterion, iter, logger=None):
         # Calculate ROC curve to find the best threshold
         fpr, tpr, thresholds = roc_curve(all_target, all_scores)
 
-        # Youden's J statistic calculates the best balance between TPR and FPR 
-        j_scores = tpr - fpr 
+        # Youden's J statistic calculates the best balance between TPR and FPR
+        j_scores = tpr - fpr
         best_idx = np.argmax(j_scores)
-        best_threshold = thresholds[best_idx]
-        
+        youden_threshold = thresholds[best_idx]
+
+        # Decision threshold actually used for the reported "Optimal Threshold"
+        # metrics below: on Test, this MUST come from fixed_threshold (selected
+        # on Validation) rather than youden_threshold computed on this same
+        # split's own scores -- picking a threshold from the test set's own ROC
+        # curve is test-set leakage (the threshold is silently tuned to the
+        # data it's then scored against). Validation calls have no
+        # fixed_threshold and fall back to their own Youden's J, which is
+        # exactly the split whose threshold SHOULD be tuned this way.
+        best_threshold = fixed_threshold if fixed_threshold is not None else youden_threshold
+        if fixed_threshold is not None:
+            print(f"Using fixed threshold {fixed_threshold:.4f} (selected on Validation) "
+                  f"instead of this split's own Youden's J threshold ({youden_threshold:.4f}), "
+                  f"to avoid tuning the threshold on the same data it's evaluated on.")
+
         # --- NEW PLOTTING CODE FOR YOUR SLIDES ---
         plt.figure(figsize=(8, 8))
         plt.plot(fpr, tpr, color='#9b59b6', lw=3, label='ROC Curve (AUC = %0.4f)' % auc_metric)
         plt.plot([0, 1], [0, 1], color='navy', lw=2, linestyle='--', label='Random Guess')
-        
-        # Highlight the optimal threshold
-        plt.scatter(fpr[best_idx], tpr[best_idx], s=150, color='#e74c3c', zorder=5, 
-                    label=f'Optimal Threshold ({best_threshold:.4f})')
-        plt.vlines(fpr[best_idx], 0, tpr[best_idx], linestyle=':', color='#e74c3c')
-        plt.hlines(tpr[best_idx], 0, fpr[best_idx], linestyle=':', color='#e74c3c')
+
+        # Highlight the threshold actually used (this split's own Youden point
+        # when unconstrained, or the Validation-derived point when fixed)
+        used_idx = int(np.argmin(np.abs(thresholds - best_threshold)))
+        plt.scatter(fpr[used_idx], tpr[used_idx], s=150, color='#e74c3c', zorder=5,
+                    label=f'Threshold used ({best_threshold:.4f})')
+        plt.vlines(fpr[used_idx], 0, tpr[used_idx], linestyle=':', color='#e74c3c')
+        plt.hlines(tpr[used_idx], 0, fpr[used_idx], linestyle=':', color='#e74c3c')
 
         plt.xlim([0.0, 1.0])
         plt.ylim([0.0, 1.05])
         plt.xlabel('False Positive Rate (1 - Specificity)', fontsize=14, weight='bold')
         plt.ylabel('True Positive Rate (Sensitivity)', fontsize=14, weight='bold')
-        plt.title('MIMIC Validation ROC Curve', fontsize=18, weight='bold', pad=20)
+        plt.title(f'MIMIC {split_name} ROC Curve', fontsize=18, weight='bold', pad=20)
         plt.legend(loc="lower right", fontsize=12)
         plt.tight_layout()
-        
-        # Save the real curve to your folder!
-        plt.savefig('real_roc_curve.png', dpi=300)
-        print("✅ Saved real ROC curve to real_roc_curve.png")
+
+        # Save the real curve to your folder! (validation keeps the original
+        # filename for backward compat; a held-out test run gets its own file
+        # so it never overwrites the validation curve).
+        roc_filename = 'real_roc_curve.png' if split_name == 'Validation' \
+            else f'real_roc_curve_{split_name.lower()}_{args.snapshot_pref}.png'
+        plt.savefig(roc_filename, dpi=300)
+        print(f"✅ Saved real ROC curve to {roc_filename}")
         plt.close()
         # -----------------------------------------
 
     else:
         auc_metric = float('nan')
-        best_threshold = 0.5 # Fallback
+        best_threshold = fixed_threshold if fixed_threshold is not None else 0.5 # Fallback
 
     #3. Apply Optimal Threshold 
     # Recalculate predictions using our new mathematically perfect threshold 
@@ -439,7 +562,7 @@ def validate(val_loader, model, criterion, iter, logger=None):
 
     # 4. Print Everything Cleanly
     print("\n" + "="*50)
-    print(f"🎯 EVALUATION METRICS (AUC: {auc_metric:.4f})")
+    print(f"🎯 {split_name.upper()} EVALUATION METRICS (AUC: {auc_metric:.4f})")
     print("="*50)
     print(f"Default Threshold (0.5000):")
     print(f"  Accuracy:    {acc_default:.4f}")
@@ -465,7 +588,7 @@ def validate(val_loader, model, criterion, iter, logger=None):
     #plt.show()
     #plt.savefig(name)
 
-    return top1.avg
+    return top1.avg, auc_metric, best_threshold, losses.avg
 
 def save_checkpoint(state, is_best, filename='checkpoint.pth.tar'):
     dir_name = "check_point"
@@ -525,14 +648,14 @@ def accuracy(output, target, f_output_lable_train, topk=(1,) ):
     """Computes binary accuracy for Sigmoid outputs"""
     batch_size = target.size(0)
     
-    # Threshold the sigmoid probabilities at 0.5 to get class 0 or 1
-    pred = (output > 0.5).float()
+    # Apply sigmoid to raw logits, then threshold at 0.5 to get class 0 or 1
+    pred = (torch.sigmoid(output) > 0.5).float()
     target_view = target.view(-1, 1).float()
-    
+
     # Count how many match
     correct = pred.eq(target_view).sum().item()
     acc = (correct / batch_size) * 100.0
-    
+
     # Write to file (keeping your original logging logic)
     f_output_lable_train.writelines(str(output.data.cpu().numpy()) + '\n')
     f_output_lable_train.writelines(str(target.data.cpu().numpy()) + '\n')
@@ -581,10 +704,10 @@ def accuracy_valid(output, target, topk=(1,)):
     f_output_lable_test = open('final/f_output_lable_test.txt', 'a', encoding='utf-8')
     batch_size = target.size(0)
     
-    # Threshold the sigmoid probabilities at 0.5
-    pred = (output > 0.5).float()
+    # Apply sigmoid to raw logits, then threshold at 0.5
+    pred = (torch.sigmoid(output) > 0.5).float()
     target_view = target.view(-1, 1).float()
-    
+
     f_output_lable_test.writelines(str(pred.data.cpu().numpy()) + '\n')
     f_output_lable_test.writelines(str(target.data.cpu().numpy()) + '\n')
 

@@ -4,6 +4,9 @@ parser.add_argument('dataset', type=str, choices=['ucf101', 'hmdb51', 'kinetics'
 parser.add_argument('modality', type=str, choices=['RGB', 'Flow', 'RGBDiff'])
 parser.add_argument('train_list', type=str)
 parser.add_argument('val_list', type=str)
+parser.add_argument('--test-list', type=str, default='',
+                    help='held-out test list; with --evaluate, evaluates on '
+                         'this instead of val_list (default: none, uses val_list)')
 
 # ========================= Model Configs ==========================
 parser.add_argument('--arch', type=str, default="resnet101")
@@ -39,6 +42,9 @@ parser.add_argument('--print-freq', '-p', default=20, type=int,
                     metavar='N', help='print frequency (default: 10)')
 parser.add_argument('--eval-freq', '-ef', default=5, type=int,
                     metavar='N', help='evaluation frequency (default: 5)')
+parser.add_argument('--early-stop-patience', default=60, type=int,
+                    help='stop training if val AUC does not improve for this '
+                         'many epochs (0 disables early stopping, default: 60)')
 
 
 # ========================= Runtime Configs ==========================
@@ -53,6 +59,15 @@ parser.add_argument('--start-epoch', default=0, type=int, metavar='N',
                     help='manual epoch number (useful on restarts)')
 parser.add_argument('--gpus', nargs='+', type=int, default=None)
 parser.add_argument('--flow_prefix', default="flow_", type=str)
+parser.add_argument('--seed', default=42, type=int,
+                    help='random seed for torch/numpy/random, for reproducible '
+                         'and comparable runs (default: 42)')
+parser.add_argument('--freeze-backbone', action='store_true', default=False,
+                    help='freeze all pretrained backbone weights (requires_grad=False) '
+                         'and train only the head. Diagnostic for whether fine-tuning '
+                         'is destroying pretrained features vs. the input modality '
+                         'genuinely lacking signal (default: False, backbone fine-tunes '
+                         'at a lower differential LR as usual)')
 
 
 

@@ -104,7 +104,7 @@ drive.mount('/content/drive')
 ```python
 # Cell 6 — Train (RGB modality)
 !python main_tsn.py mimic RGB mimic_train_list.txt mimic_val_list.txt \
-  --arch resnet101 --num_segments 5 --epochs 400 --batch-size 2 --lr 0.001 \
+  --arch resnet101 --num_segments 5 --epochs 400 --batch-size 8 --lr 0.001 \
   --snapshot_pref myrun
 ```
 
@@ -187,14 +187,14 @@ python split_dataset.py
 
 ```bash
 python main_tsn.py mimic RGB mimic_train_list.txt mimic_val_list.txt \
-  --arch resnet101 --num_segments 5 --epochs 400 --batch-size 2 --lr 0.001 \
+  --arch resnet101 --num_segments 5 --epochs 400 --batch-size 8 --lr 0.001 \
   --snapshot_pref myrun
 ```
 
 > **Tip:** To keep training running after closing VS Code, prefix the command with `nohup` and pipe output to a log file:
 > ```bash
 > nohup python main_tsn.py mimic RGB mimic_train_list.txt mimic_val_list.txt \
->   --arch resnet101 --num_segments 5 --epochs 400 --batch-size 2 --lr 0.001 \
+>   --arch resnet101 --num_segments 5 --epochs 400 --batch-size 8 --lr 0.001 \
 >   --snapshot_pref myrun > training.log 2>&1 &
 > ```
 > Monitor progress with: `tail -f training.log`
@@ -268,14 +268,14 @@ python split_dataset.py
 
 ```bash
 python main_tsn.py mimic RGB mimic_train_list.txt mimic_val_list.txt \
-  --arch resnet101 --num_segments 5 --epochs 400 --batch-size 2 --lr 0.001 \
+  --arch resnet101 --num_segments 5 --epochs 400 --batch-size 8 --lr 0.001 \
   --snapshot_pref myrun
 ```
 
 > **Tip:** To keep training running after closing the Terminal window:
 > ```bash
 > nohup python main_tsn.py mimic RGB mimic_train_list.txt mimic_val_list.txt \
->   --arch resnet101 --num_segments 5 --epochs 400 --batch-size 2 --lr 0.001 \
+>   --arch resnet101 --num_segments 5 --epochs 400 --batch-size 8 --lr 0.001 \
 >   --snapshot_pref myrun > training.log 2>&1 &
 > ```
 > Monitor progress: `tail -f training.log`
@@ -311,7 +311,7 @@ mimic_val_list.txt
 
 ```bash
 python main_tsn.py mimic RGB mimic_train_list.txt mimic_val_list.txt \
-  --arch resnet101 --num_segments 5 --epochs 400 --batch-size 2 --lr 0.001 \
+  --arch resnet101 --num_segments 5 --epochs 400 --batch-size 8 --lr 0.001 \
   --snapshot_pref myrun
 ```
 
@@ -319,7 +319,7 @@ python main_tsn.py mimic RGB mimic_train_list.txt mimic_val_list.txt \
 
 ```bash
 python main_tsn.py mimic Flow mimic_train_list.txt mimic_val_list.txt \
-  --arch resnet101 --num_segments 5 --epochs 400 --batch-size 2 --lr 0.001 \
+  --arch resnet101 --num_segments 5 --epochs 400 --batch-size 8 --lr 0.001 \
   --snapshot_pref myrun
 ```
 

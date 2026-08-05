@@ -836,25 +836,19 @@ TSN FConfigurations:
             input = self._get_diff(input)
 
         base_out = self.base_model(input.view((-1, sample_len) + input.size()[-2:]))
-        
+
         if return_features:
           return base_out
-      
-        #print(base_out.shape)
+
         if self.dropout > 0:
             base_out = self.new_fc(base_out)
 
         if not self.before_softmax:
             base_out = self.softmax(base_out)
         if self.reshape:
-            #print( self.num_segments)
             base_out = base_out.view((-1, self.num_segments) + base_out.size()[1:])
-        # base_out = self.consensus(base_out)
-        base_out = base_out.mean(dim=1, keepdim=True)
         output = self.consensus(base_out)
-        # print(base_out.shape)
 
-        # return base_out.squeeze(1)
         return output.squeeze(1)
 
     def _get_diff(self, input, keep_rgb=False):
