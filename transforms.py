@@ -60,6 +60,50 @@ class GroupRandomHorizontalFlip(object):
             return img_group
 
 
+class GroupRandomAffine(object):
+    """Mild random rotation + translation, applied identically across every
+    image in the group so segments/x-y flow channels stay spatially aligned.
+    For flow fields (is_flow=True), fills any rotated-in border with 128 --
+    the zero-motion midpoint of extract_flow.py's 8-bit flow encoding --
+    instead of black, so the border reads as "no motion" rather than a
+    spurious strong edge.
+    """
+    def __init__(self, degrees=5, translate=(0.03, 0.03), is_flow=False):
+        self.degrees = degrees
+        self.translate = translate
+        self.is_flow = is_flow
+
+    def __call__(self, img_group):
+        angle = random.uniform(-self.degrees, self.degrees)
+        w, h = img_group[0].size
+        tx = random.uniform(-self.translate[0] * w, self.translate[0] * w)
+        ty = random.uniform(-self.translate[1] * h, self.translate[1] * h)
+        fill = 128 if self.is_flow else 0
+        return [img.rotate(angle, translate=(tx, ty), resample=Image.BILINEAR, fillcolor=fill)
+                for img in img_group]
+
+
+class GroupFlowMagnitudeJitter(object):
+    """Multiplicative noise on flow-field pixel intensity around the 128
+    (zero-motion) midpoint of extract_flow.py's encoding -- a cheap proxy for
+    the fps/vendor-dependent flow-magnitude variability a new acquisition
+    setup would introduce (extract_flow.py's BOUND clip is fixed and untuned
+    across sites). Assumes 'L'-mode images encoded the way extract_flow.py
+    encodes them; not meaningful for RGB pixels.
+    """
+    def __init__(self, scale_range=(0.9, 1.1)):
+        self.scale_range = scale_range
+
+    def __call__(self, img_group):
+        scale = random.uniform(*self.scale_range)
+        out = []
+        for img in img_group:
+            arr = np.asarray(img, dtype=np.float32)
+            arr = np.clip((arr - 128.0) * scale + 128.0, 0, 255).astype(np.uint8)
+            out.append(Image.fromarray(arr, mode='L'))
+        return out
+
+
 class GroupNormalize(object):
     def __init__(self, mean, std):
         self.mean = mean

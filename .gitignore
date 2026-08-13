@@ -1,3 +1,10 @@
+# Report/manuscript working documents (not for GitHub)
+TRIPODAI.md
+documentation/METHODS_RESULTS_DISCUSSION_DRAFT.md
+documentation/TSN_MI_RWMA_Summary.docx
+documentation/REPORT.md
+documentation/LLM_HANDOFF_citation_needs.md
+
 # MIMIC dataset — raw DICOM files (not redistributable)
 a4c_MI/
 a4c_Normal/
@@ -23,6 +30,7 @@ predictions_test_*.csv
 # Seeded campaign folders and archived checkpoints (large, generated)
 RGB/
 FUSION/
+FLOW_ROBUST/
 archive_pre_leakfix/
 check_point_archive_epoch_snapshots/
 

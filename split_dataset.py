@@ -1,18 +1,40 @@
+import argparse
 import os
 import random
+import re
 from collections import defaultdict
 
-def get_patient_id(line):
+# Reproduces the original hardcoded `basename.split('_')[0]` behavior exactly
+# (matches MIMIC's "pXXXXXXXX_..." naming) so the default split is
+# byte-identical to before. A different site's naming convention should pass
+# --patient-id-column (safest: make patient ID an explicit list-file column
+# instead of inferring it) or --patient-id-regex, rather than silently
+# inheriting this MIMIC-specific assumption.
+DEFAULT_PATIENT_ID_REGEX = r'^([^_]+)'
+
+def get_patient_id(line, id_column=None, id_regex=DEFAULT_PATIENT_ID_REGEX):
     """
     Extracts the patient identification from a dataset line.
-    Format is: folder_path num_frames label
+    Format is: folder_path num_frames label [patient_id]
     e.g. "a4c_Normal/p16068752_97548164_0047_583 60 0" -> "p16068752_97548164_0047_583"
     """
-    folder_path = line.strip().split()[0]
-    basename = os.path.basename(folder_path)
+    parts = line.strip().split()
+    if id_column is not None:
+        if len(parts) <= id_column:
+            raise ValueError(
+                f"--patient-id-column {id_column} out of range for line "
+                f"with {len(parts)} fields: {line!r}")
+        return parts[id_column]
 
-    #Split by '_' and keep only the first chunk to isolate the true Patient ID
-    return basename.split('_')[0]
+    basename = os.path.basename(parts[0])
+    match = re.match(id_regex, basename)
+    if not match:
+        raise ValueError(
+            f"--patient-id-regex {id_regex!r} did not match filename "
+            f"{basename!r} (from line: {line!r}). Fix the regex, or pass "
+            f"--patient-id-column to read patient ID from an explicit "
+            f"list-file column instead of inferring it from the filename.")
+    return match.group(1)
 
 def _split_patients(patients, train_ratio, val_ratio):
     """Splits a shuffled patient list into train/val/test slices by cutoff index."""
@@ -22,7 +44,8 @@ def _split_patients(patients, train_ratio, val_ratio):
     return patients[:train_idx], patients[train_idx:val_idx], patients[val_idx:]
 
 def create_stratified_split(input_list, train_out, val_out, test_out,
-                             train_ratio=0.7, val_ratio=0.15):
+                             train_ratio=0.7, val_ratio=0.15,
+                             patient_id_column=None, patient_id_regex=DEFAULT_PATIENT_ID_REGEX):
     """
     Reads the master dataset list, groups videos by patient, performs a
     stratified train/val/test split at the PATIENT level (never the clip
@@ -41,7 +64,7 @@ def create_stratified_split(input_list, train_out, val_out, test_out,
     patient_lines = defaultdict(list)
     patient_label = {}
     for line in lines:
-        pid = get_patient_id(line)
+        pid = get_patient_id(line, id_column=patient_id_column, id_regex=patient_id_regex)
         label = line.strip().split()[-1]
         patient_lines[pid].append(line)
         if pid in patient_label and patient_label[pid] != label:
@@ -110,11 +133,24 @@ def create_stratified_split(input_list, train_out, val_out, test_out,
     print(f"   - MI (Class 1): {len(mi_test)} patients")
 
 if __name__ == '__main__':
-    # File paths
-    INPUT_LIST = "mimic_list.txt"
-    TRAIN_OUTPUT = "mimic_train_list.txt"
-    VAL_OUTPUT = "mimic_val_list.txt"
-    TEST_OUTPUT = "mimic_test_list.txt"
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--input-list', default='mimic_list.txt')
+    p.add_argument('--train-out', default='mimic_train_list.txt')
+    p.add_argument('--val-out', default='mimic_val_list.txt')
+    p.add_argument('--test-out', default='mimic_test_list.txt')
+    p.add_argument('--train-ratio', type=float, default=0.7)
+    p.add_argument('--val-ratio', type=float, default=0.15)
+    p.add_argument('--patient-id-column', type=int, default=None,
+                    help='0-indexed column to read patient ID from directly, instead '
+                         'of inferring it from the filename via --patient-id-regex. '
+                         'Safest option for a new site/dataset naming convention.')
+    p.add_argument('--patient-id-regex', default=DEFAULT_PATIENT_ID_REGEX,
+                    help=f'regex whose first capture group is the patient ID, applied '
+                         f'to the filename (default: {DEFAULT_PATIENT_ID_REGEX!r}, '
+                         f"reproduces MIMIC's original p<ID>_... convention exactly)")
+    args = p.parse_args()
 
-    create_stratified_split(INPUT_LIST, TRAIN_OUTPUT, VAL_OUTPUT, TEST_OUTPUT,
-                             train_ratio=0.7, val_ratio=0.15)
+    create_stratified_split(args.input_list, args.train_out, args.val_out, args.test_out,
+                             train_ratio=args.train_ratio, val_ratio=args.val_ratio,
+                             patient_id_column=args.patient_id_column,
+                             patient_id_regex=args.patient_id_regex)

@@ -18,7 +18,9 @@ Run:
 Interactive docs for webapp developers (Swagger UI):
     http://localhost:8000/docs
 """
+import hashlib
 import io
+import logging
 import os
 import tempfile
 
@@ -27,13 +29,17 @@ import numpy as np
 import pydicom
 import torch
 import torchvision
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Request, Security, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import APIKeyHeader
 from PIL import Image
 from pydantic import BaseModel
 
 from models import TSN_HMCQU
 from transforms import GroupCenterCrop, GroupNormalize, GroupScale, Stack, ToTorchFormatTensor
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("api")
 
 CHECKPOINT_PATH = os.environ.get(
     "FLOW_CHECKPOINT",
@@ -52,6 +58,30 @@ SEEDED_N = 3
 # (see TSNDataSet._get_val_indices) -- reject rather than silently returning a
 # meaningless prediction from 5 duplicate segments.
 MIN_FRAMES = NUM_SEGMENTS + NEW_LENGTH
+# Above this many frames, truncate rather than decoding the whole file into
+# memory -- an unbounded upload/frame count is a CPU/memory DoS vector, and
+# the model only ever samples NUM_SEGMENTS*NEW_LENGTH frames regardless.
+MAX_FRAMES = int(os.environ.get("MAX_FRAMES", 2000))
+MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_BYTES", 200 * 1024 * 1024))  # 200 MB
+
+# Comma-separated list of allowed webapp origins, e.g. "https://myheartrisk.app".
+# Default-deny (empty) rather than "*" -- set this env var before production use.
+ALLOWED_ORIGINS = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()]
+
+# Shared-secret API key for /predict and /model-info (/health stays open for
+# load-balancer probes). Unset (dev default) disables auth entirely -- set
+# the API_KEY env var to require callers to send a matching X-API-Key header.
+# A static key is right-sized for a single-model service; a real multi-tenant
+# deployment should sit behind a proper auth gateway instead.
+API_KEY = os.environ.get("API_KEY")
+_api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+
+
+def require_api_key(supplied_key: str = Security(_api_key_header)):
+    if API_KEY and supplied_key != API_KEY:
+        raise HTTPException(status_code=401, detail="Missing or invalid X-API-Key header.")
+    return True
+
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -65,12 +95,27 @@ app = FastAPI(
 )
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # tighten to the real webapp origin(s) before production use
+    allow_origins=ALLOWED_ORIGINS,  # default-deny; set ALLOWED_ORIGINS env var before production use
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 _model = None
+_checkpoint_hash_cache: dict[str, str] = {}
+
+
+def _checkpoint_sha256() -> str | None:
+    """Content hash of the served checkpoint file, for verifying exactly which
+    weights a deployed instance is running without a full model registry."""
+    if not os.path.isfile(CHECKPOINT_PATH):
+        return None
+    if CHECKPOINT_PATH not in _checkpoint_hash_cache:
+        h = hashlib.sha256()
+        with open(CHECKPOINT_PATH, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        _checkpoint_hash_cache[CHECKPOINT_PATH] = h.hexdigest()
+    return _checkpoint_hash_cache[CHECKPOINT_PATH]
 
 
 def get_model() -> TSN_HMCQU:
@@ -93,7 +138,7 @@ def _read_frames_from_dicom(raw_bytes: bytes) -> list[np.ndarray]:
     if video.ndim < 3:
         raise ValueError("DICOM file has no multi-frame pixel data")
     frames = []
-    for frame in video:
+    for frame in video[:MAX_FRAMES]:
         if frame.ndim == 2:
             frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
         elif frame.shape[2] == 3:
@@ -113,7 +158,7 @@ def _read_frames_from_video(raw_bytes: bytes, suffix: str) -> list[np.ndarray]:
         if not cap.isOpened():
             raise ValueError("Could not decode video file")
         frames = []
-        while True:
+        while len(frames) < MAX_FRAMES:
             ok, frame = cap.read()  # already BGR
             if not ok:
                 break
@@ -214,13 +259,14 @@ def health():
     return {"status": "ok"}
 
 
-@app.get("/model-info")
+@app.get("/model-info", dependencies=[Depends(require_api_key)])
 def model_info():
     return {
         "modality": "Flow",
         "architecture": "resnet101 (TSN, 5 segments, average consensus)",
         "task": "Binary MI-vs-Normal classification from apical 4-chamber echo video",
         "checkpoint": os.path.basename(CHECKPOINT_PATH),
+        "checkpoint_sha256": _checkpoint_sha256(),
         "this_checkpoint_test_auc": THIS_CHECKPOINT_TEST_AUC,
         "seeded_mean_test_auc": SEEDED_MEAN_TEST_AUC,
         "seeded_std_test_auc": SEEDED_STD_TEST_AUC,
@@ -238,9 +284,15 @@ def model_info():
     }
 
 
-@app.post("/predict", response_model=PredictResponse)
-async def predict(file: UploadFile = File(...)):
+@app.post("/predict", response_model=PredictResponse, dependencies=[Depends(require_api_key)])
+async def predict(request: Request, file: UploadFile = File(...)):
+    content_length = request.headers.get("content-length")
+    if content_length is not None and int(content_length) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail=f"Upload exceeds max size of {MAX_UPLOAD_BYTES} bytes.")
+
     raw = await file.read()
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail=f"Upload exceeds max size of {MAX_UPLOAD_BYTES} bytes.")
     filename = (file.filename or "").lower()
 
     try:
@@ -268,6 +320,16 @@ async def predict(file: UploadFile = File(...)):
     with torch.no_grad():
         tensor = _build_input_tensor(frames, model).to(DEVICE)
         score = torch.sigmoid(model(tensor)).item()
+
+    # Structured audit line -- deliberately no raw file/pixel content, to
+    # avoid incidentally logging PHI into the application log.
+    logger.info(
+        "predict client=%s filename=%s num_frames=%d risk_score=%.4f "
+        "pred_default=%d pred_optimal=%d",
+        request.client.host if request.client else "unknown",
+        filename, len(frames), score,
+        int(score >= DEFAULT_THRESHOLD), int(score >= OPTIMAL_THRESHOLD),
+    )
 
     return PredictResponse(
         risk_score=score,

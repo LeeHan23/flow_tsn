@@ -638,9 +638,13 @@ class TSN_HMCQU(nn.Module):
                  base_model='vgg', new_length=None,
                  consensus_type='avg', before_softmax=True,
                  dropout=0.5,
-                 crop_num=3, partial_bn=True):
+                 crop_num=3, partial_bn=True, partial_bn_unfreeze_n=1):
         super(TSN_HMCQU, self).__init__()
         self.modality = modality
+        # Number of leading BatchNorm2d layers left trainable when partial_bn
+        # is on; all later ones stay frozen at pretrained-ImageNet running
+        # stats. Default 1 = original TSN convention/current behavior.
+        self._pbn_unfreeze_n = partial_bn_unfreeze_n
         self.num_segments = num_segments
         self.reshape = True
         self.before_softmax = before_softmax
@@ -763,11 +767,11 @@ TSN FConfigurations:
         super(TSN_HMCQU, self).train(mode)
         count = 0
         if self._enable_pbn:
-            print("Freezing BatchNorm2D except the first one.")
+            print(f"Freezing BatchNorm2D except the first {self._pbn_unfreeze_n}.")
             for m in self.base_model.modules():
                 if isinstance(m, nn.BatchNorm2d):
                     count += 1
-                    if count >= (2 if self._enable_pbn else 1):
+                    if count > self._pbn_unfreeze_n:
                         m.eval()
 
                         # shutdown update in frozen mode
@@ -834,6 +838,13 @@ TSN FConfigurations:
         if self.modality == 'RGBDiff':
             sample_len = 3 * self.new_length
             input = self._get_diff(input)
+        elif input.dim() != 4 or input.size(1) != sample_len * self.num_segments:
+            raise ValueError(
+                f"TSN_HMCQU.forward: expected input shape "
+                f"(N, {sample_len * self.num_segments}, H, W) for modality="
+                f"'{self.modality}' ({self.num_segments} segments x {sample_len} "
+                f"channels/segment), got {tuple(input.shape)}. Check num_segments/"
+                f"new_length/modality match how the input tensor was built.")
 
         base_out = self.base_model(input.view((-1, sample_len) + input.size()[-2:]))
 

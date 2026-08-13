@@ -18,6 +18,10 @@ Built on [Temporal Segment Networks (TSN)](https://arxiv.org/abs/1608.00859) wit
 7. [Evaluation](#evaluation)
 8. [Model Architecture](#model-architecture)
 9. [Dataset List Format](#dataset-list-format)
+10. [Cohort, Sample Size & Fairness](#cohort-sample-size--fairness)
+11. [Ethics & Data Use](#ethics--data-use)
+12. [Patient & Public Involvement](#patient--public-involvement)
+13. [Code & Data Availability](#code--data-availability)
 
 ---
 
@@ -59,8 +63,8 @@ Paste each block below into a separate Colab cell and run them in order.
 
 ```python
 # Cell 1 — Clone the repo
-!git clone https://github.com/YOUR_USERNAME/YOUR_REPO_NAME.git
-%cd YOUR_REPO_NAME
+!git clone https://github.com/LeeHan23/flow_tsn.git
+%cd flow_tsn
 ```
 
 ```python
@@ -132,8 +136,8 @@ drive.mount('/content/drive')
 Open VS Code, then open the integrated terminal with **Ctrl + `** (backtick) and run:
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/YOUR_REPO_NAME.git
-cd YOUR_REPO_NAME
+git clone https://github.com/LeeHan23/flow_tsn.git
+cd flow_tsn
 code .
 ```
 
@@ -224,8 +228,8 @@ brew install git
 Open **Terminal** (find it in Applications → Utilities → Terminal, or press **Cmd+Space** and type "Terminal"):
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/YOUR_REPO_NAME.git
-cd YOUR_REPO_NAME
+git clone https://github.com/LeeHan23/flow_tsn.git
+cd flow_tsn
 ```
 
 ### Step 3 — Create a virtual environment and install dependencies
@@ -380,3 +384,63 @@ a4c_Normal/p10040025_90761569_0010_512 512 0
 ```
 
 Labels: `0` = Normal, `1` = MI.
+
+---
+
+## Cohort, Sample Size & Fairness
+
+Cohort size (2,909 videos / 984 patients; 2,461 MI vs. 448 Normal) is the
+full set of apical-4-chamber DICOM studies available under this project's
+MIMIC access at the time the dataset was assembled — it is not the product
+of a pre-specified power calculation. No formal minimum-sample-size
+calculation was performed; this is standard practice for a secondary
+analysis built on a fixed, already-collected public dataset rather than a
+prospectively enrolled study.
+
+Patient-level demographics (age, sex, race/ethnicity) are not currently
+captured anywhere in this pipeline — not in the list files
+(`mimic_list.txt` etc.), not loaded during training/evaluation. As a
+result, no sociodemographic subgroup or fairness analysis has been
+performed, and none of the reported metrics (AUROC, sensitivity/
+specificity, calibration) can currently be broken down by demographic
+group. This is a reporting gap rather than an established absence of
+disparity — MIMIC-IV's linked EHR does contain demographics, so adding them
+is a data-engineering task, not a fundamental limitation of the modeling
+approach, if subgroup analysis becomes a priority before deployment or
+publication.
+
+## Ethics & Data Use
+
+This project uses secondary, de-identified data from the MIMIC-IV family of
+critical-care databases (Johnson et al., 2023, *MIMIC-IV*; Gow et al.,
+2023, *MIMIC-IV-ECHO*), hosted on PhysioNet. The establishment of MIMIC-IV
+was approved by the Institutional Review Boards of Beth Israel Deaconess
+Medical Center and the Massachusetts Institute of Technology, with a waiver
+of individual patient consent because the data are fully de-identified and
+the underlying project does not impact clinical care.
+
+Access to the raw DICOM studies used here requires completion of CITI "Data
+or Specimens Only Research" training and a signed PhysioNet Credentialed
+Health Data Use Agreement. This repository does not redistribute any raw
+MIMIC data (see "Code & Data Availability" below).
+
+> If this project is submitted for publication, confirm with your own
+> institution whether a separate IRB determination or exemption letter is
+> required for this secondary analysis — requirements vary by institution
+> and were not established as part of this repository.
+
+## Patient & Public Involvement
+
+No patients or members of the public were involved in the design, conduct,
+or reporting of this project.
+
+## Code & Data Availability
+
+- **Code**: this repository — <https://github.com/LeeHan23/flow_tsn>
+- **Model weights**: `check_point/*_model_best.pth.tar` — not currently
+  published as a separate release; available on request.
+- **Data**: MIMIC-IV and MIMIC-IV-ECHO are not redistributed by this
+  repository. Access requires independent PhysioNet credentialing under the
+  MIMIC Data Use Agreement — see <https://physionet.org/content/mimic-iv-echo/>.
+- **License**: not yet set for this repository — until a `LICENSE` file is
+  added, all rights are reserved by default.

@@ -10,6 +10,12 @@ Restart=on-failure
 RestartSec=5
 # Uncomment to serve a different checkpoint:
 # Environment=FLOW_CHECKPOINT=/home/han/Desktop/projects/TL/mimic/check_point/seeded42_flow_model_best.pth.tar
+#
+# Recommended before exposing this beyond localhost -- see deploy/README.md:
+# Environment=ALLOWED_ORIGINS=https://myheartrisk.app
+# Environment=API_KEY=<shared secret; unset means /predict and /model-info are unauthenticated>
+# TLS/HTTPS termination is NOT handled by api.py -- put a reverse proxy
+# (nginx/Caddy) in front for anything beyond localhost/trusted-network use.
 
 [Install]
 WantedBy=default.target

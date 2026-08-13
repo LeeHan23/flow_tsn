@@ -15,14 +15,12 @@ import matplotlib.pyplot as plt
 from dataset import TSNDataSet
 from models import TSN, TSN_HMCQU
 from transforms import *
-from opts import parser
+from opts import parser, DATASET_NUM_CLASSES
 import itertools
 import numpy as np
 from sklearn import metrics
 from torch.utils.data import WeightedRandomSampler
 from sklearn.metrics import confusion_matrix, classification_report, roc_auc_score, roc_curve
-
-os.environ['CUDA_LAUNCH_BLOCKING'] = '1'
 
 best_prec1 = 0
 
@@ -51,24 +49,26 @@ def main():
     global args, best_prec1
     args = parser.parse_args()
 
+    if args.debug:
+        os.environ['CUDA_LAUNCH_BLOCKING'] = '1'
+
     print("=> using random seed {}".format(args.seed))
     random.seed(args.seed)
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
     torch.cuda.manual_seed_all(args.seed)
 
-    if args.dataset == 'mimic':
-        num_class = 1
-    elif args.dataset == 'hmdb51':
-        num_class = 51
-    elif args.dataset == 'HMCQU':
-        num_class = 2
+    if args.num_class is not None:
+        num_class = args.num_class
+    elif args.dataset in DATASET_NUM_CLASSES:
+        num_class = DATASET_NUM_CLASSES[args.dataset]
     else:
-        raise ValueError('Unknown dataset '+args.dataset)
+        raise ValueError(f"Unknown dataset '{args.dataset}' -- pass --num-class explicitly.")
 
     model = TSN_HMCQU(num_class, args.num_segments, args.modality,
                 base_model=args.arch,
-                consensus_type=args.consensus_type, dropout=args.dropout, partial_bn=not args.no_partialbn)
+                consensus_type=args.consensus_type, dropout=args.dropout, partial_bn=not args.no_partialbn,
+                partial_bn_unfreeze_n=args.partial_bn_unfreeze_n)
     print(args.num_segments)
     print(args.consensus_type)
     print(args.dropout)
@@ -97,7 +97,11 @@ def main():
         else:
             print(("=> no checkpoint found at '{}'".format(args.resume)))
 
-    cudnn.benchmark = True
+    if args.deterministic:
+        cudnn.deterministic = True
+        cudnn.benchmark = False
+    else:
+        cudnn.benchmark = True
     print(model)
 
     # Data loading code
@@ -148,13 +152,22 @@ def main():
 
     # 3. Define the training transformation pipeline
     input_size = model.module.input_size
-    train_augmentation = torchvision.transforms.Compose([
+    aug_steps = [
         GroupMultiScaleCrop(input_size, [1, .875, .75, .66]),
         GroupRandomHorizontalFlip(is_flow=(args.modality == 'Flow')),
+    ]
+    if args.modality == 'Flow' and args.flow_augment:
+        print("--- --flow-augment enabled: adding GroupRandomAffine + GroupFlowMagnitudeJitter ---")
+        aug_steps += [
+            GroupRandomAffine(degrees=5, translate=(0.03, 0.03), is_flow=True),
+            GroupFlowMagnitudeJitter(scale_range=(0.9, 1.1)),
+        ]
+    aug_steps += [
         Stack(roll=args.arch == 'BNInception'),
         ToTorchFormatTensor(div=args.arch != 'BNInception'),
         normalize,
-    ])
+    ]
+    train_augmentation = torchvision.transforms.Compose(aug_steps)
     
     _project_root = os.path.dirname(os.path.abspath(__file__))
     if args.modality == 'RGB' or args.modality == 'RGBDiff':
@@ -211,14 +224,8 @@ def main():
 
     # define loss function (criterion) and optimizer
     if args.loss_type == 'nll':
-        # For BCEWithLogitsLoss (Binary Classification), we only need ONE weight:
-        # the ratio of Negative Samples / Positive Samples. 
-        # Based on your dataset, this is roughly 5.48.
-        pos_weight = torch.tensor([1.0]).cuda()
-            
-        # Pass the weight INTO the loss function using the pos_weight argument!
+        pos_weight = torch.tensor([args.pos_weight]).cuda()
         criterion = torch.nn.BCEWithLogitsLoss(pos_weight=pos_weight).cuda()
-            
         print(f"[*] Initialized BCEWithLogitsLoss with positive weight: {pos_weight.item()}")
     else:
         raise ValueError("Unknown loss type")
@@ -329,7 +336,10 @@ def train(train_loader, model, criterion, optimizer, epoch):
     
     # --- ADDED: Gradient Accumulation - Zero out gradients before the loop starts ---
     optimizer.zero_grad()
-    accumulation_steps = 16 // args.batch_size # keeps effective batch size at 16 regardless of --batch-size
+    assert args.effective_batch_size % args.batch_size == 0, (
+        f"--effective-batch-size ({args.effective_batch_size}) must be evenly divisible "
+        f"by --batch-size ({args.batch_size}), or gradient accumulation silently rounds down.")
+    accumulation_steps = args.effective_batch_size // args.batch_size # keeps effective batch size constant regardless of --batch-size
 
     end = time.time()
     correct = 0
@@ -342,7 +352,11 @@ def train(train_loader, model, criterion, optimizer, epoch):
         os.makedirs(dir_name)
         print(f"The directory '{dir_name}' has been created.")
     
-    f_output_lable_train = open('final/f_output_lable_train'+str(epoch)+'.txt', 'a', encoding='utf-8')
+    # Fixed filename, truncated each epoch: this is a scratch debug dump of the
+    # current epoch's raw logits, not a permanent record (predictions_*.csv is
+    # the real per-run artifact). A per-epoch filename here previously grew
+    # main_tsn.py's final/ directory by one file per epoch, unbounded.
+    f_output_lable_train = open('final/f_output_lable_train.txt', 'w', encoding='utf-8')
 
     for i, (input, target) in enumerate(train_loader):
 
@@ -414,6 +428,9 @@ def validate(val_loader, model, criterion, iter, logger=None, split_name='Valida
     all_pred = []
     all_target = []
     all_scores= []
+    # Fixed filename, opened once and truncated per validate() call (not
+    # unbounded-appended forever across every epoch's validation, as before).
+    f_output_lable_test = open('final/f_output_lable_test.txt', 'w', encoding='utf-8')
     for i, (input, target) in enumerate(val_loader):
         target = target.cuda()
 
@@ -434,7 +451,7 @@ def validate(val_loader, model, criterion, iter, logger=None, split_name='Valida
         all_example += len(target)
 
         # measure accuracy and record loss
-        prec, output_acc = accuracy_valid(output.data, target, topk=(1,1))
+        prec, output_acc = accuracy_valid(output.data, target, f_output_lable_test, topk=(1,1))
         
         all_pred.extend(predicted)
         all_target.extend(output_acc[0].data.cpu().numpy())
@@ -461,6 +478,8 @@ def validate(val_loader, model, criterion, iter, logger=None, split_name='Valida
                   'Prec@5 {top5.val:.3f} ({top5.avg:.3f})'.format(
                    i, len(val_loader), batch_time=batch_time, loss=losses,
                    top1=top1, top5=top5)))
+
+    f_output_lable_test.close()
 
     print(('{split_name} Results: Prec@1 {top1.avg:.3f} Prec@5 {top5.avg:.3f} Loss {loss.avg:.5f}'
           .format(split_name=split_name, top1=top1, top5=top5, loss=losses)))
@@ -699,9 +718,8 @@ def plot_confusion_matrix(cm, classes,
     plt.xlabel('Predicted label')
 
 # --- FIX: Completely rewrote accuracy_valid to handle Binary Outputs (Sigmoid) ---
-def accuracy_valid(output, target, topk=(1,)):
+def accuracy_valid(output, target, f_output_lable_test, topk=(1,)):
     """Computes binary accuracy for validation Sigmoid outputs"""
-    f_output_lable_test = open('final/f_output_lable_test.txt', 'a', encoding='utf-8')
     batch_size = target.size(0)
     
     # Apply sigmoid to raw logits, then threshold at 0.5
