@@ -132,7 +132,9 @@ def parse_logs(paths, eval_freq=5):
 
 
 def plot(data, out_path="documentation/training_curves.png"):
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    out_dir = os.path.dirname(out_path)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
     evals = data["evals"]
     eval_x = [e["epoch"] for e in evals]
 
