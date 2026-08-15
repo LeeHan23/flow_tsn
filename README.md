@@ -307,6 +307,11 @@ mimic_train_list.txt
 mimic_val_list.txt
 ```
 
+> **Pointing this pipeline at a different hospital's data?** See
+> `documentation/NEW_SITE_ONBOARDING.md` — it covers the PHI guardrail,
+> configurable patient-ID extraction, and threshold recalibration steps that
+> matter beyond the single-site MIMIC setup above.
+
 ---
 
 ## Training
