@@ -8,4 +8,5 @@ matplotlib>=3.7.0
 seaborn>=0.12.0
 fastapi>=0.100.0
 uvicorn>=0.23.0
+python-multipart>=0.0.6  # required by FastAPI's UploadFile/File() form parsing
 httpx>=0.24.0  # test-only: fastapi.testclient.TestClient (test_api_http.py) needs this

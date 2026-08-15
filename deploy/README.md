@@ -23,15 +23,18 @@ docker run -p 8000:8000 \
   myheartrisk-api
 ```
 
-The image bakes in whatever `check_point/` contains at build time; rebuild
-to pick up a new checkpoint, or bind-mount a different `check_point/` +
-set `FLOW_CHECKPOINT` to override.
+The image bakes in only `seeded42_flow_model_best.pth.tar` (the Dockerfile's
+`COPY` is pinned to that one file, not the whole ~14GB `check_point/`
+directory, which holds every epoch from every campaign). To serve a
+different checkpoint, either edit that `COPY` line and rebuild, or bind-mount
+a `check_point/` directory containing it and set `FLOW_CHECKPOINT` to its
+path at `docker run` time.
 
 ## Environment variables (both options)
 
 | Variable | Default | Effect |
 |---|---|---|
-| `FLOW_CHECKPOINT` | `check_point/myrun_flow_es_flow_model_best.pth.tar` | Which checkpoint to serve. |
+| `FLOW_CHECKPOINT` | `check_point/seeded42_flow_model_best.pth.tar` | Which checkpoint to serve. |
 | `ALLOWED_ORIGINS` | *(empty = deny all)* | Comma-separated webapp origins allowed to call the API from a browser (CORS). |
 | `API_KEY` | *(unset = auth disabled)* | Shared secret required in the `X-API-Key` header for `/predict` and `/model-info`. `/health` always stays open for load-balancer probes. |
 | `MAX_UPLOAD_BYTES` | `209715200` (200 MB) | Reject `/predict` uploads larger than this (413). |
