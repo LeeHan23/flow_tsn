@@ -1,12 +1,13 @@
 """FastAPI inference service for the Flow-modality TSN_HMCQU model -- this
-project's best single-model result (this checkpoint's held-out test AUC
-0.8823; seeded-campaign mean 0.8684 +/- 0.0093, n=3 -- see REPORT.md).
+project's best single-model result (this checkpoint, seed 42 of the 3-seed
+reproducibility campaign, held-out test AUC 0.8761; seeded-campaign mean
+0.8684 +/- 0.0093, n=3 -- see REPORT.md).
 
 Accepts a single echo video (DICOM .dcm, or a standard video file:
 mp4/avi/mov/mkv), reproduces the exact preprocessing pipeline used for
 training/eval (letterbox-resize to 224x224, Farneback optical flow, TSN's
 5-segment sampling), and returns a risk score plus predictions at both the
-default (0.5) and Youden's-J optimal (0.7685) thresholds. Both are reported
+default (0.5) and Youden's-J optimal (0.7057) thresholds. Both are reported
 because this project deliberately does not prescribe one as "the" deployment
 default -- see REPORT.md, "Next Training" item 1.
 
@@ -43,14 +44,14 @@ logger = logging.getLogger("api")
 
 CHECKPOINT_PATH = os.environ.get(
     "FLOW_CHECKPOINT",
-    os.path.join(os.path.dirname(os.path.abspath(__file__)), "check_point", "myrun_flow_es_flow_model_best.pth.tar"),
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "check_point", "seeded42_flow_model_best.pth.tar"),
 )
 NUM_SEGMENTS = 5
 NEW_LENGTH = 5  # Flow's per-segment temporal window, must match models.py TSN_HMCQU
 FLOW_BOUND = 20.0  # must match extract_flow.py's Farneback clipping bound
 DEFAULT_THRESHOLD = 0.5
-OPTIMAL_THRESHOLD = 0.7685  # Youden's-J threshold selected on validation, Run 4 (REPORT.md / grad_cam.py)
-THIS_CHECKPOINT_TEST_AUC = 0.8823
+OPTIMAL_THRESHOLD = 0.7057  # Youden's-J threshold selected on validation, seed 42 (LOGS/train_seeded42_autorun.log)
+THIS_CHECKPOINT_TEST_AUC = 0.8761
 SEEDED_MEAN_TEST_AUC = 0.8684
 SEEDED_STD_TEST_AUC = 0.0093
 SEEDED_N = 3
