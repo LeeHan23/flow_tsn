@@ -116,9 +116,11 @@ Data roots (hardcoded in `main_tsn.py`):
 | `split_dataset.py` | Stratified 70/15/15 train/val/test split, patient-level |
 | `generate_visuals.py` | Matplotlib/seaborn plots for presentations |
 | `analyze_predictions.py` | Bootstrap AUC CI, AUPRC, calibration curve from a test-set prediction CSV |
+| `recalibrate_threshold.py` | Offline Youden's-J threshold recalibration for a new site's validation predictions, no retraining |
+| `fit_platt_scaling.py` | Fits Platt-scaling calibration (raw score → true probability) on a validation prediction CSV, verifies it on a held-out test CSV. Powers `api.py`'s calibrated `risk_score` |
 | `flow_baseline.py` | Non-deep-learning flow-magnitude + logistic-regression baseline |
 | `grad_cam.py` | Grad-CAM on the Flow backbone's last conv block, for TP/TN/FP/FN examples |
-| `api.py` | FastAPI inference service wrapping the Flow model for a webapp (`myheartrisk`) — `POST /predict` (DICOM or mp4/avi/mov/mkv upload → risk score), `GET /model-info`, `GET /health`; auto-docs at `/docs`. Reproduces the training-time frame→flow→TSN pipeline in-memory, no list files needed |
+| `api.py` | FastAPI inference service wrapping the Flow model for a webapp (`myheartrisk`) — `POST /predict` (DICOM or mp4/avi/mov/mkv upload → Platt-calibrated risk score), `GET /model-info`, `GET /health`; auto-docs at `/docs`. Reproduces the training-time frame→flow→TSN pipeline in-memory, no list files needed |
 | `test_api.py` | Assert-based smoke test for `api.py`'s pipeline (letterbox resize, flow+fallback, full model forward pass) |
 | `two_stream_fusion.py` | RGB+Flow two-stream fusion model + full training loop (standalone `main()`, not part of `main_tsn.py`). Trained 3 seeds — does not beat Flow alone, see `REPORT.md` Run 8 |
 | `test_two_stream_fusion.py` | Assert-based smoke test for the fusion model/dataloaders (shapes, forward/backward, optimizer coverage) |

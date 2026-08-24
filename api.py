@@ -6,10 +6,23 @@ reproducibility campaign, held-out test AUC 0.8761; seeded-campaign mean
 Accepts a single echo video (DICOM .dcm, or a standard video file:
 mp4/avi/mov/mkv), reproduces the exact preprocessing pipeline used for
 training/eval (letterbox-resize to 224x224, Farneback optical flow, TSN's
-5-segment sampling), and returns a risk score plus predictions at both the
-default (0.5) and Youden's-J optimal (0.7057) thresholds. Both are reported
-because this project deliberately does not prescribe one as "the" deployment
-default -- see REPORT.md, "Next Training" item 1.
+5-segment sampling), and returns a Platt-calibrated risk score plus
+predictions at both the default (0.5) and Youden's-J optimal (0.7057)
+thresholds -- both fit on the raw model score, then reported here in the
+same calibrated-probability scale as risk_score. Both operating points are
+reported because this project deliberately does not prescribe one as "the"
+deployment default -- see REPORT.md, "Next Training" item 1.
+
+The raw sigmoid output is not a calibrated probability: training uses a
+WeightedRandomSampler to balance classes in every batch, so the raw score
+reflects a 50/50 prior rather than this population's true ~85% MI
+prevalence (mean raw score 0.70 vs. true prevalence 0.854 on this
+checkpoint's own test set). risk_score below is Platt-scaled -- fit via
+fit_platt_scaling.py on this checkpoint's validation predictions
+(predictions_val_seeded42.csv), verified on its test predictions
+(predictions_test_seeded42.csv: Brier 0.143 -> 0.096, AUC unchanged at
+0.8761, since Platt scaling is a monotonic transform that doesn't change
+ranking or any decision, only what the number means).
 
 NOT a clinical diagnostic device. Research prototype only.
 
@@ -22,6 +35,7 @@ Interactive docs for webapp developers (Swagger UI):
 import hashlib
 import io
 import logging
+import math
 import os
 import tempfile
 
@@ -51,6 +65,26 @@ NEW_LENGTH = 5  # Flow's per-segment temporal window, must match models.py TSN_H
 FLOW_BOUND = 20.0  # must match extract_flow.py's Farneback clipping bound
 DEFAULT_THRESHOLD = 0.5
 OPTIMAL_THRESHOLD = 0.7057  # Youden's-J threshold selected on validation, seed 42 (LOGS/train_seeded42_autorun.log)
+
+# Platt scaling: maps the raw sigmoid score to a calibrated probability.
+# Fit via fit_platt_scaling.py on predictions_val_seeded42.csv (n=408),
+# verified on predictions_test_seeded42.csv (Brier 0.143 -> 0.096, AUC
+# unchanged at 0.8761 -- monotonic transform, ranking/decisions untouched).
+PLATT_COEF = 4.1965
+PLATT_INTERCEPT = -0.6809
+
+
+def _apply_platt(score: float) -> float:
+    return 1.0 / (1.0 + math.exp(-(PLATT_COEF * score + PLATT_INTERCEPT)))
+
+
+# Calibrated equivalents of the raw-score thresholds above, for display only
+# -- the actual decision still compares the raw score to the raw threshold
+# (identical outcome, since _apply_platt is monotonic), but every number
+# shown to a caller should live on the same calibrated scale as risk_score.
+DEFAULT_THRESHOLD_CALIBRATED = _apply_platt(DEFAULT_THRESHOLD)
+OPTIMAL_THRESHOLD_CALIBRATED = _apply_platt(OPTIMAL_THRESHOLD)
+
 THIS_CHECKPOINT_TEST_AUC = 0.8761
 SEEDED_MEAN_TEST_AUC = 0.8684
 SEEDED_STD_TEST_AUC = 0.0093
@@ -243,11 +277,11 @@ def _build_input_tensor(frames_bgr: list[np.ndarray], model: TSN_HMCQU) -> torch
 
 
 class PredictResponse(BaseModel):
-    risk_score: float
+    risk_score: float  # Platt-calibrated probability, not the raw sigmoid output
     prediction_default_threshold: int
     prediction_optimal_threshold: int
-    default_threshold: float = DEFAULT_THRESHOLD
-    optimal_threshold: float = OPTIMAL_THRESHOLD
+    default_threshold: float = DEFAULT_THRESHOLD_CALIBRATED
+    optimal_threshold: float = OPTIMAL_THRESHOLD_CALIBRATED
     num_frames_received: int
     disclaimer: str = (
         "Research prototype, not a clinical diagnostic device. "
@@ -272,8 +306,8 @@ def model_info():
         "seeded_mean_test_auc": SEEDED_MEAN_TEST_AUC,
         "seeded_std_test_auc": SEEDED_STD_TEST_AUC,
         "seeded_n": SEEDED_N,
-        "default_threshold": DEFAULT_THRESHOLD,
-        "optimal_threshold_youdens_j": OPTIMAL_THRESHOLD,
+        "default_threshold": DEFAULT_THRESHOLD_CALIBRATED,
+        "optimal_threshold_youdens_j": OPTIMAL_THRESHOLD_CALIBRATED,
         "threshold_note": (
             "Both operating points are reported; this project deliberately does not "
             "prescribe one as the deployment default -- the sensitivity/specificity "
@@ -321,19 +355,20 @@ async def predict(request: Request, file: UploadFile = File(...)):
     with torch.no_grad():
         tensor = _build_input_tensor(frames, model).to(DEVICE)
         score = torch.sigmoid(model(tensor)).item()
+    calibrated_score = _apply_platt(score)
 
     # Structured audit line -- deliberately no raw file/pixel content, to
     # avoid incidentally logging PHI into the application log.
     logger.info(
-        "predict client=%s filename=%s num_frames=%d risk_score=%.4f "
+        "predict client=%s filename=%s num_frames=%d raw_score=%.4f risk_score=%.4f "
         "pred_default=%d pred_optimal=%d",
         request.client.host if request.client else "unknown",
-        filename, len(frames), score,
+        filename, len(frames), score, calibrated_score,
         int(score >= DEFAULT_THRESHOLD), int(score >= OPTIMAL_THRESHOLD),
     )
 
     return PredictResponse(
-        risk_score=score,
+        risk_score=calibrated_score,
         prediction_default_threshold=int(score >= DEFAULT_THRESHOLD),
         prediction_optimal_threshold=int(score >= OPTIMAL_THRESHOLD),
         num_frames_received=len(frames),

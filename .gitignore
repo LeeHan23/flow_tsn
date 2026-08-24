@@ -26,6 +26,10 @@ confusion_matrix/
 
 # Prediction result artifacts (per-run outputs)
 predictions_test_*.csv
+predictions_val_*.csv
+
+# Local server run artifacts (nohup log + pid file)
+platt_run/
 
 # Seeded campaign folders and archived checkpoints (large, generated)
 RGB/
