@@ -182,7 +182,7 @@ Cohorts after the original one reuse the same pipeline through `negative_control
 
 ## Known issues worth raising in review
 
-1. **Git**: the repo (`github.com/LeeHan23/flow_tsn`) has 2 unpushed commits and ~120 uncommitted/untracked files — everything from the negative control onward is not yet committed.
+1. **Git**: the Oct–Dec work is on branch `review/oct-dec-2026` (PR #1 into `main`). MIMIC patient-level files (DICOMs, patient tables, split lists, per-clip CSVs) are deliberately excluded by `.gitignore` because the repo is public, so the cohort and analysis scripts cannot be re-run from GitHub alone without credentialed MIMIC access.
 2. **Absolute paths**: cohort builders read MIMIC CSVs from `/home/han/Downloads/` and `/run/media/han/MEEEE/` (`build_cardiac_nonmi_cohort.py:21-24`); campaign scripts `cd` to `/home/han/Desktop/projects/TL/mimic/...`. Fine for this machine, not portable.
 3. **Exact reproducibility**: seeds fix `random/numpy/torch` but not `cudnn.deterministic`, and several runs were paused/resumed, so re-running a seed will not give identical weights (stated in the paper's Limitations).
 4. **Plans not version-controlled**: pre-specification relies on dated files and SHA-256 hashes (Supplementary Table S1); depositing them on OSF before submission is still open.
