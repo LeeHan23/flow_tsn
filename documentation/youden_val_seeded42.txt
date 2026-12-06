@@ -1,0 +1,4 @@
+n = 408 (pos=330, neg=78, prevalence=0.8088)
+Recalibrated Youden's-J threshold = 0.4137
+  Sensitivity at this threshold: 0.8455
+  Specificity at this threshold: 0.8462

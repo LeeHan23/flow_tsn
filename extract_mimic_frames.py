@@ -1,6 +1,7 @@
 import argparse
 import os
 import pydicom
+from pydicom.pixels import iter_pixels
 import cv2
 import glob
 import gc  # Added for memory management
@@ -87,27 +88,21 @@ def process_specific_folders(folder_label_map, output_base_dir, list_filename,
                     del ds
                     continue
 
-                video_array = ds.pixel_array
+                # Decode one frame at a time: ds.pixel_array on a long colour
+                # clip (e.g. 776 x 708 x 1016 x 3) needs > 11 GB and was
+                # OOM-killed. Same decoder and colour conversion per frame.
+                num_frames = int(ds.get('NumberOfFrames') or 1)
 
                 # Ensure it's a multi-frame video
-                if len(video_array.shape) < 3:
-                    log_skip(video_name, "not a multi-frame video (array ndim < 3)")
-                    del ds, video_array
+                if num_frames < 2:
+                    log_skip(video_name, "not a multi-frame video (NumberOfFrames < 2)")
+                    del ds
                     continue
 
-                num_frames_meta = ds.get('NumberOfFrames')
-                if num_frames_meta is not None and int(num_frames_meta) != video_array.shape[0]:
-                    log_skip(video_name,
-                              f"NumberOfFrames metadata ({num_frames_meta}) != "
-                              f"decoded frame count ({video_array.shape[0]})")
-                    del ds, video_array
-                    continue
-
-                num_frames = video_array.shape[0]
                 fps = _extract_fps(ds)
 
                 # Save each frame
-                for i, frame in enumerate(video_array):
+                for i, frame in enumerate(iter_pixels(ds)):
                     frame_filename = f"img_{i+1:05d}.jpg"
                     frame_path = os.path.join(output_dir, frame_filename)
 

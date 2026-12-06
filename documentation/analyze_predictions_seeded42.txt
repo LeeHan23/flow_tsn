@@ -1,0 +1,5 @@
+n = 459 (pos=392, neg=67)
+AUC = 0.8761  (95% bootstrap CI: [0.8399, 0.9092], n_boot=5000)
+AUPRC (average precision) = 0.9775
+Brier score = 0.1432 (lower is better-calibrated)
+Saved PR + calibration figure to documentation/pr_calibration_test_seeded42.png

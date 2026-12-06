@@ -15,6 +15,72 @@ Normal** overall, split as 1739/303 (train), 330/78 (val), 392/67 (test). MI is
 the majority class throughout every split — folder-to-label mapping is 100%
 consistent (`a4c_MI` → 1, `a4c_Normal` → 0).
 
+## Cohort selection (upstream of the pipeline, `MI vs Healthy reference.ipynb`)
+
+Before any DICOM/frame processing, subject-level MI and Normal cohorts were
+identified from MIMIC-IV administrative/ICD tables in a separate notebook
+(`MI vs Healthy reference.ipynb`, project root — not part of the `.py`
+pipeline below):
+
+- **MI cohort**: `subject_icd_codes.csv` (per-subject aggregated ED +
+  hospital ICD-9/10 codes) is scanned for MI-specific prefixes — acute
+  (`I21`, `410`), subsequent (`I22`), post (`I23`), old (`I252`) — via
+  prefix match on each subject's combined code set. Matching subjects are
+  merged with gender (hospital record, falling back to ED record) and age
+  (`anchor_age`) from `patients.csv`/`edstays.csv`. Output:
+  `MI_disease_subjects_with_demographics.csv` (**1,033 candidate MI
+  subjects**).
+- **Healthy cohort**: the same subject-ICD table is filtered by an
+  exclusion list of circulatory/cardiac-adjacent ICD prefixes — broadened
+  over three notebook iterations to add symptom codes (chest pain, shock,
+  arrest), history/implant codes (stents, pacemakers, anticoagulant use),
+  and pregnancy-cardiac codes — plus a separate flag dropping subjects with
+  no ICD codes at all (empty ED and hospital records). The final pass
+  (`final_healthy_controls_with_demographics.csv`) starts from 4,579
+  candidate subjects and excludes 4,098 for a circulatory/cardiac code, 129
+  for a "gray area" symptom/history code, 85 for having no ICD data, and 9
+  for a pregnancy-cardiac code, leaving **254 candidate healthy subjects**.
+  These are then joined against `echo_study_list.csv` to count/enumerate
+  each subject's echo studies (`healthy_study_matrix.csv`) — most (226/254)
+  have exactly one.
+
+**Reconciliation gap, traced (2026-08-20)**: these are *candidate* subject
+lists (1,033 MI, 254 healthy), not the same counts as the current
+`a4c_MI`/`a4c_Normal` folders on disk (779 MI subjects / 2,461 videos, 205
+Normal subjects / 448 videos, per the Task section above). The notebook's
+own source CSVs (`subject_icd_codes.csv`, `echo_study_list.csv`, and every
+output CSV it writes) no longer exist anywhere on this machine or in git
+history — never committed (confirmed via `git log --all`), presumably
+generated on whatever system had raw MIMIC-IV access — so a full audit
+isn't currently possible. A spot check against the 5-row `df.head()`
+previews baked into the notebook's saved cell outputs is possible, though,
+and resolves the *nature* of the gap even without the full data:
+
+- `a4c_Normal`/`a4c_MI` filenames are `p<subject_id>_<study_id>_
+  <clip_idx>_<frames>.dcm` — one row per DICOM **clip**, not per echo
+  study; a single study can contribute multiple clips. For all 5 healthy
+  candidates previewed in `healthy_study_matrix.csv`, the `Study_N_ID`
+  values match the `study_id` component of that subject's actual files in
+  `a4c_Normal` exactly (e.g. `p10119906`: notebook lists studies
+  `93356079`/`98188100`; the folder has exactly those two study IDs across
+  5 clip files) — confirming `videos > studies > subjects` per subject is
+  expected, not a data-integrity problem.
+- Of the 5 previewed MI candidates, 3 appear in `a4c_MI` and never in
+  `a4c_Normal`; of the 5 previewed healthy candidates, all 5 appear in
+  `a4c_Normal` and never in `a4c_MI` — **zero cross-folder leakage** in
+  this sample. The other 2 MI candidates appear in neither folder — a
+  coverage gap (no extractable A4C DICOM found for that subject), not a
+  mislabeling.
+- **Conclusion**: the count gap is best explained by a further
+  extraction/coverage subsetting step (not every ICD-flagged candidate had
+  a pullable A4C-view echo) rather than any labeling inconsistency between
+  the notebook and the folders — every candidate that did make it into a
+  folder went into the correct one, in every sampled case. This is an n=10
+  spot check (the only subject IDs visible in the notebook's saved
+  outputs), not a full audit; re-running the notebook against the original
+  MIMIC-IV tables would be needed to confirm this holds for all 1,033/254
+  candidates.
+
 ## Data pipeline (run in order)
 
 | Step | Script | Output |
@@ -641,6 +707,65 @@ uses more GPU memory (~12.2–12.7GB) than either single stream.
     as a legible backdrop. The heatmap itself still reflects what the
     **flow** network attended to, not an RGB model's attention.
 
+## Probability calibration (Platt scaling, added 2026-08-24)
+
+The raw sigmoid score `main_tsn.py`/`api.py` produce is **not** a calibrated
+probability. Training balances every batch with a `WeightedRandomSampler`
+(see "Class imbalance" in `CLAUDE.md`), so the model's output reflects a
+roughly 50/50 class prior rather than this population's true ~85% MI
+prevalence — confirmed on the deployed checkpoint's own held-out test set
+(`predictions_test_seeded42.csv`, n=459): mean raw score 0.700 vs. true
+prevalence 0.854, Brier score 0.1432. This doesn't affect AUC or any
+threshold-based decision (Youden's-J threshold selection only depends on
+score *ranking*), but it does mean the raw score is misleading if displayed
+to a user as "risk of MI."
+
+- **`fit_platt_scaling.py <predictions_val_csv> <predictions_test_csv>`** —
+  fits a single-feature logistic regression (`sklearn.linear_model.
+  LogisticRegression`) mapping raw score → calibrated probability on the
+  validation CSV only, then reports before/after Brier score and AUC on the
+  test CSV as a leakage/sanity check (AUC should barely move — it's a
+  monotonic transform — and Brier should improve). `test_fit_platt_scaling.py`
+  is a synthetic-data smoke test proving the fit itself preserves rank order
+  and improves calibration on deliberately-miscalibrated data, independent
+  of any real checkpoint.
+- **`recalibrate_threshold.py <predictions_val_csv>`** — the analogous
+  offline tool for the Youden's-J *decision threshold* itself (not
+  previously documented here): refits the optimal threshold on a new site's
+  validation predictions, no retraining needed, same val-only-then-freeze
+  discipline as "Leak-free threshold selection" above.
+- **Getting a validation predictions CSV at all is not the default path** —
+  `validate()`'s CSV dump (`main_tsn.py:490-498`, see "Test-set prediction
+  dump" below) is gated on `split_name == 'Test'` literally, not on which
+  list file was passed, so a plain `--evaluate` run against
+  `mimic_val_list.txt` never writes a CSV. To get one, pass the val list via
+  `--test-list` instead (with a distinct `--snapshot_pref` so the output
+  doesn't collide with the real test CSV), e.g.
+  `--test-list mimic_val_list.txt --snapshot_pref seeded42_val`, then rename
+  the resulting `predictions_test_seeded42_val.csv` to
+  `predictions_val_seeded42.csv`.
+- **Deployed result (`api.py`, checkpoint `seeded42_flow_model_best.pth.tar`)**
+  — fit on `predictions_val_seeded42.csv` (n=408), verified on
+  `predictions_test_seeded42.csv` (n=459): Brier 0.1432 → **0.0955**, AUC
+  unchanged at 0.8761. The fitted `PLATT_COEF`/`PLATT_INTERCEPT` constants
+  and an `_apply_platt()` helper live in `api.py` next to `OPTIMAL_THRESHOLD`
+  (same hardcoded-float-with-provenance-comment convention). `risk_score` in
+  `/predict`, and both threshold fields in `/predict`/`/model-info`, are now
+  reported on this calibrated scale (raw `0.5`/`0.4137` (was `0.7057`, a test-set threshold; corrected 2026-10-25, see REPORT.md) → calibrated
+  `0.805`/`0.907`). The actual accept/reject decision is unchanged — it
+  still compares the raw score to the raw threshold internally, which is
+  mathematically identical to comparing calibrated values to calibrated
+  thresholds, since `_apply_platt` is monotonic increasing.
+- **Scope of the fix**: this corrects the population-level miscalibration
+  from `WeightedRandomSampler` for the specific checkpoint `api.py` deploys
+  (seed 42). It is a different, narrower fix than the "late-training
+  calibration drift" limitation described for a different (non-seeded,
+  earlier) checkpoint in `documentation/METHODS_RESULTS_DISCUSSION_DRAFT.md`
+  — a single global affine (Platt) recalibration corrects a uniform
+  prior-shift but is not guaranteed to fully correct a non-monotonic,
+  epoch-dependent overconfidence pattern; that limitation is updated
+  separately, not resolved by this change.
+
 ## Operational: auto-resume wrapper
 
 `autorun_flow_es.sh` (project root, added 2026-07-21) wraps `main_tsn.py` in
@@ -724,6 +849,8 @@ read-only fix to the plotting tool only.
 | `split_dataset.py` | Stratified 70/15/15 split, patient-level |
 | `generate_visuals.py` | Matplotlib/seaborn plots for presentations |
 | `analyze_predictions.py` | Bootstrap AUC CI, AUPRC, calibration curve from a test-set prediction CSV |
+| `recalibrate_threshold.py` | Offline Youden's-J threshold recalibration for a new site's validation predictions, no retraining |
+| `fit_platt_scaling.py` | Fits Platt-scaling calibration (raw score → true probability) on a validation prediction CSV, verifies on a held-out test CSV. Powers `api.py`'s calibrated `risk_score` |
 | `flow_baseline.py` | Non-deep-learning flow-magnitude + logistic-regression baseline |
 | `grad_cam.py` | Grad-CAM on the Flow backbone's last conv block, for TP/TN/FP/FN examples |
 | `test_two_stream_fusion.py` | Assert-based smoke test for the fusion model/dataloaders |
@@ -737,4 +864,6 @@ read-only fix to the plotting tool only.
   criterion)
 - **Per-epoch prediction logs**: `final/f_output_lable_train<epoch>.txt`, `final/f_output_lable_test.txt`
 - **Test-set prediction CSV**: `predictions_test_<snapshot_pref>.csv` (`video_path,label,score`)
+  — also how to get a *validation* CSV: pass the val list via `--test-list`
+  with a distinct `--snapshot_pref` (see "Probability calibration" above)
 - **ROC curve**: `real_roc_curve.png` (validation), `real_roc_curve_test_<snapshot_pref>.png` (test)

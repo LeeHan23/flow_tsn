@@ -1,0 +1,5 @@
+Raw sigmoid: Brier=0.1432 mean_pred=0.700 observed=0.854 calib_intercept=1.566 calib_slope=0.641
+  bins (mean predicted -> observed): 0.052->0.435, 0.193->0.696, 0.429->0.761, 0.678->0.761, 0.832->0.957, 0.905->0.933, 0.950->1.000, 0.974->1.000, 0.989->1.000, 0.997->1.000
+Platt-scaled: Brier=0.0955 mean_pred=0.833 observed=0.854 calib_intercept=0.236 calib_slope=0.983
+  bins (mean predicted -> observed): 0.387->0.435, 0.532->0.696, 0.748->0.761, 0.895->0.761, 0.943->0.957, 0.957->0.933, 0.965->1.000, 0.968->1.000, 0.970->1.000, 0.971->1.000
+Saved documentation/calibration_seeded42.png

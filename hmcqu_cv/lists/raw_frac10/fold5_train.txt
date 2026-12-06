@@ -1,0 +1,11 @@
+hmcqu_ext/ES00034_4CH_5 40 0
+hmcqu_ext/ES00068N_4CH_1 48 0
+hmcqu_ext/ES000199n_4CH_1 69 0
+hmcqu_ext/ES00023_4CH_1 34 0
+hmcqu_ext/ES00095N_4CH_1 70 0
+hmcqu_ext/ES00074N_4CH_3 45 1
+hmcqu_ext/ES0002_4CH_1 54 1
+hmcqu_ext/ES000132_4CH_1 49 1
+hmcqu_ext/ES000151_4CH_3 39 1
+hmcqu_ext/ES000144_4CH_1 38 1
+hmcqu_ext/ES000139_4CH_1 51 1

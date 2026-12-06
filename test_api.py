@@ -40,9 +40,18 @@ def test_full_pipeline_with_real_model():
     assert 0.0 <= score <= 1.0
 
 
+def test_platt_scaling_monotonic_and_matches_precomputed_thresholds():
+    assert api._apply_platt(0.1) < api._apply_platt(0.5) < api._apply_platt(0.9)
+    assert 0.0 <= api._apply_platt(0.0) <= 1.0
+    assert 0.0 <= api._apply_platt(1.0) <= 1.0
+    assert api._apply_platt(api.DEFAULT_THRESHOLD) == api.DEFAULT_THRESHOLD_CALIBRATED
+    assert api._apply_platt(api.OPTIMAL_THRESHOLD) == api.OPTIMAL_THRESHOLD_CALIBRATED
+
+
 if __name__ == "__main__":
     test_letterbox_resize()
     test_segment_starts()
     test_flow_and_fallback()
     test_full_pipeline_with_real_model()
+    test_platt_scaling_monotonic_and_matches_precomputed_thresholds()
     print("All api.py smoke tests passed.")

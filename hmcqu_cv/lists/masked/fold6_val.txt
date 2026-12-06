@@ -1,0 +1,17 @@
+hmcqu_masked/ES00040_4CH_1 28 1
+hmcqu_masked/ES000178n_4CH_2 17 1
+hmcqu_masked/ES000125_4CH_1 21 1
+hmcqu_masked/ES000112_4CH_3 21 1
+hmcqu_masked/ES00029_4CH_3 26 0
+hmcqu_masked/ES00028_4CH_5 22 1
+hmcqu_masked/ES000167n_4CH_1 26 0
+hmcqu_masked/ES000201n_4CH_1 20 1
+hmcqu_masked/ES000186n_4CH_2 25 0
+hmcqu_masked/ES00038_4CH_2 21 1
+hmcqu_masked/ES00076N_4CH_1 23 0
+hmcqu_masked/ES000122_4CH_3 29 1
+hmcqu_masked/ES000107_4CH_1 17 1
+hmcqu_masked/ES00010_4CH_1 21 1
+hmcqu_masked/ES000196n_4CH_1 24 0
+hmcqu_masked/ES00016_4CH_3 25 1
+hmcqu_masked/ES000170n_4CH_1 17 0

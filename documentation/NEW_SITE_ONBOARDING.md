@@ -91,7 +91,7 @@ Be honest with yourself about this before starting:
    ```
 
 6. **Recalibrate the decision threshold on the new site's validation set —
-   never reuse MIMIC's 0.7057/0.7685 unchanged.** Run evaluation on the new
+   never reuse MIMIC's 0.4137 (or the older test-selected 0.7057/0.7685) unchanged.** Run evaluation on the new
    site's held-out validation split (not test) to get a predictions CSV,
    then:
 

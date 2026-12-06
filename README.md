@@ -441,9 +441,11 @@ or reporting of this project.
 
 ## Code & Data Availability
 
-- **Code**: this repository — <https://github.com/LeeHan23/flow_tsn>
+- **Code**: this repository — <https://github.com/LeeHan23/flow_tsn>, licensed
+  under MIT (see `LICENSE`).
 - **Model weights**: `check_point/*_model_best.pth.tar` — not currently
-  published as a separate release; available on request.
+  published as a separate release; available on request. The MIT license
+  above covers the code, not these weights.
 - **Data**: MIMIC-IV and MIMIC-IV-ECHO are not redistributed by this
   repository. Access requires independent PhysioNet credentialing under the
   MIMIC Data Use Agreement — see <https://physionet.org/content/mimic-iv-echo/>.

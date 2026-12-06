@@ -26,6 +26,10 @@ confusion_matrix/
 
 # Prediction result artifacts (per-run outputs)
 predictions_test_*.csv
+predictions_val_*.csv
+
+# Local server run artifacts (nohup log + pid file)
+platt_run/
 
 # Seeded campaign folders and archived checkpoints (large, generated)
 RGB/
@@ -72,3 +76,26 @@ env/
 # OS
 .DS_Store
 Thumbs.db
+
+# MIMIC patient-level data and row-level derived files (PhysioNet DUA: never commit; repo is public)
+*.dcm
+negative_control/
+documentation/v08/
+documentation/echoprime_views_*.csv
+documentation/image_comparison.csv
+documentation/metadata_comparison.csv
+documentation/v101_removed_studies_check.txt
+retrain/*_list.txt
+one_route/*_list.txt
+MI vs Healthy reference.ipynb
+
+# Embeddings, pretrained weights, nohup output
+v08_probe/
+pretrained/
+*.npz
+*.pth
+*.out
+
+# Local tooling
+graphify-out/
+.serena/

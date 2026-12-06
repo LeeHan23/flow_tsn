@@ -1,7 +1,7 @@
 """Offline decision-threshold recalibration -- no retraining needed.
 
 The deployed Flow model's Youden's-J threshold (api.py's OPTIMAL_THRESHOLD =
-0.7057) was fit once on this project's own MIMIC-IV validation split.
+0.4137) was fit once on this project's own MIMIC-IV validation split.
 Youden's-J optimality shifts with a population's disease prevalence and
 label-noise profile, so a new site's validation predictions should get their
 own threshold rather than reusing MIMIC's unchanged.
