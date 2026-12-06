@@ -751,7 +751,7 @@ to a user as "risk of MI."
   and an `_apply_platt()` helper live in `api.py` next to `OPTIMAL_THRESHOLD`
   (same hardcoded-float-with-provenance-comment convention). `risk_score` in
   `/predict`, and both threshold fields in `/predict`/`/model-info`, are now
-  reported on this calibrated scale (raw `0.5`/`0.7057` → calibrated
+  reported on this calibrated scale (raw `0.5`/`0.4137` (was `0.7057`, a test-set threshold; corrected 2026-10-25, see REPORT.md) → calibrated
   `0.805`/`0.907`). The actual accept/reject decision is unchanged — it
   still compares the raw score to the raw threshold internally, which is
   mathematically identical to comparing calibrated values to calibrated

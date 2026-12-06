@@ -96,6 +96,9 @@ def main():
                   .format(args.resume, checkpoint['epoch'])))
         else:
             print(("=> no checkpoint found at '{}'".format(args.resume)))
+    elif args.init_weights:
+        model.load_state_dict(torch.load(args.init_weights)['state_dict'])
+        print("=> initialised weights from '{}' (fresh epoch/optimizer)".format(args.init_weights))
 
     if args.deterministic:
         cudnn.deterministic = True

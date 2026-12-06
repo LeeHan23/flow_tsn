@@ -7,7 +7,7 @@ Accepts a single echo video (DICOM .dcm, or a standard video file:
 mp4/avi/mov/mkv), reproduces the exact preprocessing pipeline used for
 training/eval (letterbox-resize to 224x224, Farneback optical flow, TSN's
 5-segment sampling), and returns a Platt-calibrated risk score plus
-predictions at both the default (0.5) and Youden's-J optimal (0.7057)
+predictions at both the default (0.5) and Youden's-J optimal (0.4137, validation-selected)
 thresholds -- both fit on the raw model score, then reported here in the
 same calibrated-probability scale as risk_score. Both operating points are
 reported because this project deliberately does not prescribe one as "the"
@@ -64,7 +64,10 @@ NUM_SEGMENTS = 5
 NEW_LENGTH = 5  # Flow's per-segment temporal window, must match models.py TSN_HMCQU
 FLOW_BOUND = 20.0  # must match extract_flow.py's Farneback clipping bound
 DEFAULT_THRESHOLD = 0.5
-OPTIMAL_THRESHOLD = 0.7057  # Youden's-J threshold selected on validation, seed 42 (LOGS/train_seeded42_autorun.log)
+# Youden's-J on predictions_val_seeded42.csv only (operating_points.py). The
+# earlier 0.7057 in LOGS/train_seeded42_autorun.log came from the test set's
+# own ROC curve -- that eval ran 2026-07-24, before the leakage fix.
+OPTIMAL_THRESHOLD = 0.4137
 
 # Platt scaling: maps the raw sigmoid score to a calibrated probability.
 # Fit via fit_platt_scaling.py on predictions_val_seeded42.csv (n=408),

@@ -77,6 +77,9 @@ parser.add_argument('-j', '--workers', default=0, type=int, metavar='N',
                     help='number of data loading workers (default: 4)')
 parser.add_argument('--resume', default='', type=str, metavar='PATH',
                     help='path to latest checkpoint (default: none)')
+parser.add_argument('--init-weights', default='', type=str, metavar='PATH',
+                    help='load only model weights from a checkpoint (fine-tuning); '
+                         'unlike --resume, epoch/optimizer/best-AUC start fresh')
 parser.add_argument('-e', '--evaluate', dest='evaluate', action='store_true', default=False,
                     help='evaluate model on validation set')
 parser.add_argument('--snapshot_pref', type=str, default="")
